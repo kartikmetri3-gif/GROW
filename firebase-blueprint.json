@@ -1,0 +1,360 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Per-user GROW profile, study settings, rank deadline target, subjects, freeze dates, horizon goals, and native blocker preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "settings": {
+          "type": "object",
+          "description": "GoalSettings map"
+        },
+        "rankTarget": {
+          "type": "object",
+          "description": "Target rank ID and deadline dateKey"
+        },
+        "subjects": {
+          "type": "array",
+          "description": "Up to 40 active/archived Subject maps"
+        },
+        "freezeDates": {
+          "type": "array",
+          "description": "Up to 400 YYYY-MM-DD local freeze/recovery date strings"
+        },
+        "horizonGoals": {
+          "type": "array",
+          "description": "Up to 30 monthly and yearly horizon goal objects"
+        },
+        "blockerPreferences": {
+          "type": "object",
+          "description": "Future Android AccessibilityService target app list"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "settings",
+        "subjects",
+        "freezeDates",
+        "horizonGoals",
+        "blockerPreferences",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyGoalSet": {
+      "title": "DailyGoalSet",
+      "description": "The 3 daily goals for a given local YYYY-MM-DD date (Today or Tomorrow).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "goals": {
+          "type": "array",
+          "description": "Exactly 3 DailyGoal items"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "dateKey", "goals", "updatedAt"]
+    },
+    "StudySession": {
+      "title": "StudySession",
+      "description": "A completed focus timer block or manually logged study session.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "track": {
+          "type": "string",
+          "enum": ["pu1", "jee", "python"]
+        },
+        "subjectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "subjectName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["ignition_5", "pomodoro_25", "deep_50", "jee_90", "custom", "manual"]
+        },
+        "plannedMinutes": { "type": "integer" },
+        "actualMinutes": { "type": "integer" },
+        "microGoal": { "type": "string", "maxLength": 120 },
+        "quality": {
+          "type": "string",
+          "enum": ["deep", "steady", "distracted"]
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "startedAt": { "type": "number" },
+        "endedAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "id",
+        "track",
+        "subjectId",
+        "subjectName",
+        "mode",
+        "plannedMinutes",
+        "actualMinutes",
+        "microGoal",
+        "quality",
+        "dateKey",
+        "startedAt",
+        "endedAt",
+        "createdAt"
+      ]
+    },
+    "UrgeEvent": {
+      "title": "UrgeEvent",
+      "description": "A timestamped self-control urge interception log.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "timestamp": { "type": "number" },
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "hour": { "type": "integer" },
+        "urgeType": {
+          "type": "string",
+          "enum": ["reels_shorts", "youtube", "gaming", "browsing", "procrastinate"]
+        },
+        "trigger": {
+          "type": "string",
+          "enum": ["stuck_hard", "boredom", "tired", "stressed", "phone_habit"]
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["resisted", "short_break", "slipped"]
+        },
+        "waitedSeconds": { "type": "integer" },
+        "track": {
+          "type": "string",
+          "enum": ["pu1", "jee", "python"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "id",
+        "timestamp",
+        "dateKey",
+        "hour",
+        "urgeType",
+        "trigger",
+        "outcome",
+        "waitedSeconds",
+        "track",
+        "createdAt"
+      ]
+    },
+    "TestMarkEntry": {
+      "title": "TestMarkEntry",
+      "description": "A recorded college unit test or JEE mock score.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subject": {
+          "type": "string",
+          "enum": ["maths", "chemistry", "physics", "computer_science", "jee"]
+        },
+        "testName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "scoredMarks": { "type": "number" },
+        "maxMarks": { "type": "number" },
+        "percentage": { "type": "number" },
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "createdAt": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "id",
+        "subject",
+        "testName",
+        "scoredMarks",
+        "maxMarks",
+        "percentage",
+        "dateKey",
+        "createdAt",
+        "serverCreatedAt"
+      ]
+    },
+    "QuestionPaperEntry": {
+      "title": "QuestionPaperEntry",
+      "description": "Metadata for a saved JEE or 1st PU question paper (actual PDF bytes live locally in IndexedDB).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "track": {
+          "type": "string",
+          "enum": ["jee", "pu1"]
+        },
+        "subject": {
+          "type": "string",
+          "enum": ["physics", "maths", "chemistry", "computer_science", "english", "hindi"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "hasLocalPdf": { "type": "boolean" },
+        "createdAt": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "id",
+        "track",
+        "subject",
+        "title",
+        "dateKey",
+        "fileName",
+        "hasLocalPdf",
+        "createdAt",
+        "serverCreatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Owner-isolated user workspace document holding profile, settings, rank target, subjects, freeze dates, horizon goals, and blocker preferences."
+    },
+    "/users/{userId}/dailyGoals/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyGoalSet" },
+      "description": "Per-date 3 daily goal checklist entries for a user."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/StudySession" },
+      "description": "Per-user study sessions."
+    },
+    "/users/{userId}/urges/{urgeId}": {
+      "schema": { "$ref": "#/entities/UrgeEvent" },
+      "description": "Per-user timestamped urge interception logs."
+    },
+    "/users/{userId}/marks/{markId}": {
+      "schema": { "$ref": "#/entities/TestMarkEntry" },
+      "description": "Per-user college and JEE test score entries."
+    },
+    "/users/{userId}/questionPapers/{paperId}": {
+      "schema": { "$ref": "#/entities/QuestionPaperEntry" },
+      "description": "Per-user JEE and 1st PU question paper metadata entries."
+    }
+  }
+}

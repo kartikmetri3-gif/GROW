@@ -1,0 +1,6 @@
+{
+  "name": "GROW",
+  "description": "A calm, psychology-backed study tracker for 1st PU, JEE Mains, and Python with focus timers, daily goals, XP leveling, and weekly insights.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
