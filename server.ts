@@ -2,14 +2,102 @@ import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type, type Part } from '@google/genai';
+import type * as WebPushNS from 'web-push';
+
+const require = createRequire(import.meta.url);
+const webpush = require('web-push') as typeof WebPushNS;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_PDF_BYTES = 25 * 1024 * 1024; // 25 MB binary PDF limit
+const VAPID_FILE = path.resolve(__dirname, '.vapid-keys.json');
+const MAX_PUSH_JOBS = 300;
+const MAX_TIMER_HORIZON_MS = 4 * 60 * 60 * 1000; // 4 hours max
+
+function loadOrCreateVapidKeys(): { publicKey: string; privateKey: string } {
+  const envPub = process.env.VAPID_PUBLIC_KEY?.trim();
+  const envPriv = process.env.VAPID_PRIVATE_KEY?.trim();
+  if (envPub && envPriv) {
+    return { publicKey: envPub, privateKey: envPriv };
+  }
+  try {
+    if (fs.existsSync(VAPID_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(VAPID_FILE, 'utf8')) as {
+        publicKey?: string;
+        privateKey?: string;
+      };
+      if (parsed.publicKey && parsed.privateKey) {
+        return { publicKey: parsed.publicKey, privateKey: parsed.privateKey };
+      }
+    }
+  } catch {
+    // Regenerate on corrupt file
+  }
+  const generated = webpush.generateVAPIDKeys();
+  try {
+    fs.writeFileSync(VAPID_FILE, JSON.stringify(generated, null, 2));
+  } catch {
+    // Non-fatal in read-only filesystem
+  }
+  return generated;
+}
+
+const vapidKeys = loadOrCreateVapidKeys();
+webpush.setVapidDetails(
+  'mailto:support@grow-study.app',
+  vapidKeys.publicKey,
+  vapidKeys.privateKey
+);
+
+const scheduledPushJobs = new Map<string, NodeJS.Timeout>();
+
+function scheduleSinglePushJob(
+  jobId: string,
+  subscription: WebPushNS.PushSubscription,
+  fireAtMs: number,
+  payload: { title: string; body: string; tag: string }
+) {
+  const existing = scheduledPushJobs.get(jobId);
+  if (existing) {
+    clearTimeout(existing);
+    scheduledPushJobs.delete(jobId);
+  }
+  const delayMs = fireAtMs - Date.now();
+  if (!Number.isFinite(delayMs) || delayMs <= 500 || delayMs > MAX_TIMER_HORIZON_MS) {
+    return;
+  }
+  if (scheduledPushJobs.size >= MAX_PUSH_JOBS) {
+    const oldestKey = scheduledPushJobs.keys().next().value;
+    if (oldestKey) {
+      clearTimeout(scheduledPushJobs.get(oldestKey));
+      scheduledPushJobs.delete(oldestKey);
+    }
+  }
+
+  const handle = setTimeout(() => {
+    scheduledPushJobs.delete(jobId);
+    void webpush
+      .sendNotification(
+        subscription,
+        JSON.stringify({
+          title: payload.title,
+          body: payload.body,
+          tag: payload.tag,
+          url: '/',
+        }),
+        { TTL: 300, urgency: 'high' }
+      )
+      .catch(() => {
+        // Subscription expired or closed; ignore gracefully
+      });
+  }, delayMs);
+  scheduledPushJobs.set(jobId, handle);
+}
 
 interface IncomingMessage {
   role: 'user' | 'assistant';
@@ -341,6 +429,82 @@ async function createApp() {
   );
 
   app.use(express.json({ limit: '36mb' }));
+
+  app.get('/api/push/public-key', (_req, res) => {
+    res.json({ publicKey: vapidKeys.publicKey });
+  });
+
+  app.post('/api/timer-push/schedule', (req, res) => {
+    const body = (req.body ?? {}) as {
+      jobId?: string;
+      subscription?: WebPushNS.PushSubscription;
+      fireAtMs?: number;
+      title?: string;
+      body?: string;
+      tag?: string;
+      warningJobId?: string;
+      warningAtMs?: number;
+      warningTitle?: string;
+      warningBody?: string;
+    };
+
+    if (
+      !body.jobId ||
+      typeof body.jobId !== 'string' ||
+      !body.subscription ||
+      typeof body.subscription.endpoint !== 'string' ||
+      typeof body.fireAtMs !== 'number'
+    ) {
+      res.status(400).json({ error: 'Invalid timer push schedule payload.' });
+      return;
+    }
+
+    scheduleSinglePushJob(body.jobId.slice(0, 100), body.subscription, body.fireAtMs, {
+      title: String(body.title || 'Focus complete — GROW').slice(0, 120),
+      body: String(body.body || 'Time is up! Return to GROW to save your XP.').slice(
+        0,
+        240
+      ),
+      tag: String(body.tag || 'grow-timer-done').slice(0, 60),
+    });
+
+    if (
+      body.warningJobId &&
+      typeof body.warningJobId === 'string' &&
+      typeof body.warningAtMs === 'number' &&
+      body.warningAtMs > Date.now() + 2000 &&
+      body.warningAtMs < body.fireAtMs - 10_000
+    ) {
+      scheduleSinglePushJob(
+        body.warningJobId.slice(0, 100),
+        body.subscription,
+        body.warningAtMs,
+        {
+          title: String(body.warningTitle || '5m left — GROW').slice(0, 120),
+          body: String(
+            body.warningBody || 'Final 5 minutes of your focus block!'
+          ).slice(0, 240),
+          tag: 'grow-timer-live',
+        }
+      );
+    }
+
+    res.json({ scheduled: true });
+  });
+
+  app.post('/api/timer-push/cancel', (req, res) => {
+    const body = (req.body ?? {}) as { jobIds?: string[] };
+    const jobIds = Array.isArray(body.jobIds) ? body.jobIds : [];
+    for (const rawId of jobIds) {
+      if (typeof rawId !== 'string') continue;
+      const handle = scheduledPushJobs.get(rawId);
+      if (handle) {
+        clearTimeout(handle);
+        scheduledPushJobs.delete(rawId);
+      }
+    }
+    res.json({ ok: true });
+  });
 
   app.post('/api/assistant/chat', async (req, res) => {
     const apiKey = process.env.GEMINI_API_KEY;

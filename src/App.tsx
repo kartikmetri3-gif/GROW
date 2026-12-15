@@ -99,6 +99,10 @@ import {
   saveQuestionPaperPdf,
 } from './ports/questionPaperStore';
 import { localStorageStudyRepository } from './ports/studyRepository';
+import {
+  cancelBackgroundTimerNotifications,
+  scheduleBackgroundTimerNotifications,
+} from './ports/timerPush';
 
 function createIdleDraft(track: TrackId, subjectId: string): ActiveTimerDraft {
   return {
@@ -393,9 +397,13 @@ function GrowWorkspace() {
     );
   }, [state.settings.theme]);
 
+  const bgPushActiveRef = useRef<boolean>(false);
+  const lastScheduledKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (timerDraft.phase !== 'running' && timerDraft.phase !== 'break') return;
-    const id = window.setInterval(() => {
+
+    const tickTimer = () => {
       const now = Date.now();
       setNowTick(now);
       setTimerDraft((current) => {
@@ -409,8 +417,17 @@ function GrowWorkspace() {
             const subj =
               stateRef.current.subjects.find((s) => s.id === current.subjectId)
                 ?.name ?? 'Study';
+            const overdueMs = (totalElapsed - current.plannedSeconds) * 1000;
+            const jobBase = String(current.sessionStartedAt ?? current.startedSegmentAt);
+            void cancelBackgroundTimerNotifications([
+              `grow-done-${jobBase}`,
+              `grow-warn-${jobBase}`,
+            ]);
             void clearLiveTimerNotification();
-            if (stateRef.current.settings.notificationsEnabled) {
+            if (
+              stateRef.current.settings.notificationsEnabled &&
+              (!bgPushActiveRef.current || overdueMs < 15_000)
+            ) {
               void sendDesktopNotification(
                 `Focus complete — ${subj}`,
                 `${mins}m finished! Return to GROW to rate focus and collect +${mins} XP.`,
@@ -430,8 +447,17 @@ function GrowWorkspace() {
           const elapsed = (now - current.breakStartedAt) / 1000;
           if (elapsed >= current.breakRemainingSeconds) {
             if (stateRef.current.settings.soundEnabled) playGentleChime();
+            const overdueMs = (elapsed - current.breakRemainingSeconds) * 1000;
+            const jobBase = `brk-${current.breakStartedAt}`;
+            void cancelBackgroundTimerNotifications([
+              `grow-done-${jobBase}`,
+              `grow-warn-${jobBase}`,
+            ]);
             void clearLiveTimerNotification();
-            if (stateRef.current.settings.notificationsEnabled) {
+            if (
+              stateRef.current.settings.notificationsEnabled &&
+              (!bgPushActiveRef.current || overdueMs < 15_000)
+            ) {
               void sendDesktopNotification(
                 'Break finished — GROW',
                 'Your break is over. Ready for your next block?',
@@ -443,8 +469,40 @@ function GrowWorkspace() {
         }
         return current;
       });
-    }, 250);
-    return () => window.clearInterval(id);
+    };
+
+    tickTimer();
+
+    // Dedicated Web Worker resists background-tab setInterval throttling
+    let worker: Worker | null = null;
+    let workerUrl: string | null = null;
+    if (typeof Worker !== 'undefined') {
+      try {
+        const blob = new Blob(
+          ['const id = setInterval(() => postMessage(1), 500); self.onclose = () => clearInterval(id);'],
+          { type: 'application/javascript' }
+        );
+        workerUrl = URL.createObjectURL(blob);
+        worker = new Worker(workerUrl);
+        worker.onmessage = tickTimer;
+      } catch {
+        worker = null;
+      }
+    }
+
+    const fallbackIntervalId = worker ? null : window.setInterval(tickTimer, 250);
+    window.addEventListener('focus', tickTimer);
+    window.addEventListener('pageshow', tickTimer);
+    document.addEventListener('visibilitychange', tickTimer);
+
+    return () => {
+      if (worker) worker.terminate();
+      if (workerUrl) URL.revokeObjectURL(workerUrl);
+      if (fallbackIntervalId !== null) window.clearInterval(fallbackIntervalId);
+      window.removeEventListener('focus', tickTimer);
+      window.removeEventListener('pageshow', tickTimer);
+      document.removeEventListener('visibilitychange', tickTimer);
+    };
   }, [timerDraft.phase]);
 
   const aggregates = useMemo(
@@ -670,6 +728,89 @@ function GrowWorkspace() {
     },
     [notificationPermission]
   );
+
+  // Schedule background Web Push + SW notifications for 30m/50m/90m timers when screen locks or app is closed
+  useEffect(() => {
+    const canPush =
+      notificationPermission === 'granted' && state.settings.notificationsEnabled;
+
+    if (!canPush || (timerDraft.phase !== 'running' && timerDraft.phase !== 'break')) {
+      if (lastScheduledKeyRef.current) {
+        const prevKey = lastScheduledKeyRef.current;
+        lastScheduledKeyRef.current = null;
+        bgPushActiveRef.current = false;
+        void cancelBackgroundTimerNotifications([
+          `grow-done-${prevKey}`,
+          `grow-warn-${prevKey}`,
+        ]);
+      }
+      return;
+    }
+
+    const nowMs = Date.now();
+    const remainingSec = computeRemainingSeconds(timerDraft, nowMs);
+    if (remainingSec <= 1) return;
+
+    const jobKey =
+      timerDraft.phase === 'running'
+        ? String(timerDraft.sessionStartedAt ?? timerDraft.startedSegmentAt ?? nowMs)
+        : `brk-${timerDraft.breakStartedAt ?? nowMs}`;
+    lastScheduledKeyRef.current = jobKey;
+
+    const fireAtMs = nowMs + remainingSec * 1000;
+    const subj =
+      state.subjects.find((s) => s.id === timerDraft.subjectId)?.name ?? 'Study';
+    const plannedMins = Math.max(1, Math.round(timerDraft.plannedSeconds / 60));
+
+    const isRunning = timerDraft.phase === 'running';
+    const title = isRunning
+      ? `Focus complete — ${subj}`
+      : 'Break finished — GROW';
+    const body = isRunning
+      ? `${plannedMins}m finished! Return to GROW to rate focus and collect +${plannedMins} XP.`
+      : 'Your break is over. Ready for your next block?';
+
+    const shouldWarn5m = isRunning && remainingSec > 660;
+    let cancelled = false;
+
+    void scheduleBackgroundTimerNotifications({
+      jobId: `grow-done-${jobKey}`,
+      fireAtMs,
+      title,
+      body,
+      tag: 'grow-timer-done',
+      warningJobId: shouldWarn5m ? `grow-warn-${jobKey}` : undefined,
+      warningAtMs: shouldWarn5m ? fireAtMs - 5 * 60 * 1000 : undefined,
+      warningTitle: shouldWarn5m ? `5m left · ${subj}` : undefined,
+      warningBody: shouldWarn5m
+        ? `Final 5 minutes of your ${plannedMins}m ${TRACK_MAP[timerDraft.track].label} block.`
+        : undefined,
+    }).then((ok) => {
+      if (!cancelled) {
+        bgPushActiveRef.current = ok;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      bgPushActiveRef.current = false;
+      void cancelBackgroundTimerNotifications([
+        `grow-done-${jobKey}`,
+        `grow-warn-${jobKey}`,
+      ]);
+    };
+  }, [
+    timerDraft.phase,
+    timerDraft.startedSegmentAt,
+    timerDraft.breakStartedAt,
+    timerDraft.sessionStartedAt,
+    timerDraft.subjectId,
+    timerDraft.track,
+    timerDraft.plannedSeconds,
+    notificationPermission,
+    state.settings.notificationsEnabled,
+    state.subjects,
+  ]);
 
   // Live "X time left" timer notification updates while active or when switching tabs/apps
   useEffect(() => {
